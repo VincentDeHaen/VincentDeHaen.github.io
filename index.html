@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Broclife</title>
-  <meta name="description" content="Broclife: notes on coding, electronics, gardening, bread, sausages and LEGO." />
+  <meta name="description" content="Broclife: notes on coding, flying, electronics, Home Assistant, 3D printing, homelab, gardening, bread, sausages and LEGO." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥦</text></svg>" />
   <script>if (localStorage.theme) document.documentElement.dataset.theme = localStorage.theme;</script>
   <style>
@@ -85,7 +85,7 @@
       .grid { grid-template-columns: repeat(2, 1fr); }
       .big { grid-column: span 2; }
     }
-    @media (640px <= width < 960px) { .card:last-child { grid-column: span 2; } }
+    @media (640px <= width < 960px) { .card:last-child:nth-child(even) { grid-column: span 2; } }
     @media (width >= 960px) {
       .grid { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 17rem; }
       .big { grid-row: span 2; }
@@ -140,7 +140,7 @@
     <div>
       <p class="eyebrow">Hobbies, projects &amp; side quests</p>
       <h1>Nerd out <em>responsibly.</em></h1>
-      <p class="lede">Notes on code, electronics, the garden, bread, sausages and LEGO. Some sections are still sprouting.</p>
+      <p class="lede">Notes from the workbench, the garden and the kitchen: code, flying, electronics, smart home, 3D printing, bread, sausages and LEGO. Some sections are still sprouting.</p>
       <a class="btn" href="./hobbies/coding.html">Start with coding <span aria-hidden="true">→</span></a>
     </div>
     <img src="images/broclife.jpg" alt="A head of broccoli" width="1024" height="1024" />
@@ -162,10 +162,52 @@
     </article>
 
     <article class="card">
+      <span class="emoji" aria-hidden="true">✈️</span>
+      <span class="chip">Soon</span>
+      <h3>Flying</h3>
+      <p>Learning to fly the Cessna 152: flight prep, performance sheets and GPS tracks.</p>
+    </article>
+
+    <article class="card">
       <span class="emoji" aria-hidden="true">🔌</span>
       <span class="chip">Soon</span>
       <h3>Electronics</h3>
-      <p>Project gallery with schematics and parts.</p>
+      <p>Custom PCBs, like a Wi-Fi module for the airco, with schematics and parts.</p>
+    </article>
+
+    <article class="card">
+      <span class="emoji" aria-hidden="true">🏠</span>
+      <span class="chip">Soon</span>
+      <h3>Home Assistant</h3>
+      <p>Automations, dashboards and sensors around the house.</p>
+    </article>
+
+    <article class="card">
+      <span class="emoji" aria-hidden="true">⚡</span>
+      <span class="chip">Soon</span>
+      <h3>Solar EV charging</h3>
+      <p>Charging the car on surplus solar with an Alfen charger and Home Assistant.</p>
+    </article>
+
+    <article class="card">
+      <span class="emoji" aria-hidden="true">🖨️</span>
+      <span class="chip">Soon</span>
+      <h3>3D printing</h3>
+      <p>Gridfinity bins, holders and small fixes around the house.</p>
+    </article>
+
+    <article class="card">
+      <span class="emoji" aria-hidden="true">🎛️</span>
+      <span class="chip">Soon</span>
+      <h3>Sim cockpit</h3>
+      <p>A home-built instrument panel and X-Plane weather control.</p>
+    </article>
+
+    <article class="card">
+      <span class="emoji" aria-hidden="true">🖥️</span>
+      <span class="chip">Soon</span>
+      <h3>Homelab</h3>
+      <p>NAS, Docker and a self-hosted media setup.</p>
     </article>
 
     <article class="card">
@@ -181,7 +223,6 @@
       <h3>Baking bread</h3>
       <p>Step-by-step bread recipes with timers.</p>
     </article>
-
     <article class="card">
       <span class="emoji" aria-hidden="true">🧱</span>
       <span class="chip">Soon</span>

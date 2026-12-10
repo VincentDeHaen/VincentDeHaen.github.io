@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Qteal Sleigh Run</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1b2b; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: pointer; }
+  .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(6, 20, 32, .55); }
+  .screen[hidden] { display: none; }
+  .card { background: #fff; color: #0b2530; border-radius: 16px; padding: 28px 32px; width: min(420px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow: auto; box-sizing: border-box; text-align: center; box-shadow: 0 20px 60px rgba(0, 0, 0, .4); }
+  h1 { margin: 0 0 4px; font-size: 30px; }
+  h1 span, .teal { color: #0e9f94; }
+  p { line-height: 1.5; margin: 10px 0; }
+  .big { font-size: 56px; font-weight: 800; color: #0e9f94; margin: 4px 0; }
+  .muted { color: #5b6f78; font-size: 14px; }
+  ul { list-style: none; padding: 0; margin: 14px 0; text-align: left; font-family: ui-monospace, Menlo, monospace; font-size: 14px; }
+  li { display: flex; justify-content: space-between; padding: 5px 10px; border-radius: 6px; }
+  li:nth-child(odd) { background: #f0f7f6; }
+  .pass { color: #138a3e; } .fail { color: #c0392b; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 12px 24px; background: #0e9f94; color: #fff; cursor: pointer; margin: 6px 4px 0; }
+  button.secondary { background: #e3f3f1; color: #0b2530; }
+  button:focus-visible { outline: 3px solid #f4c430; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Qteal Sleigh Run game"></canvas>
+
+<div class="screen" id="startScreen">
+  <div class="card">
+    <h1><span>Qteal</span> Sleigh Run</h1>
+    <p class="muted">Christmas edition</p>
+    <p>Santa Jan is delivering presents to our clients. Press <b>Space</b> or <b>tap</b> to drop a present down the chimney.</p>
+    <p>Every client needs one. A present that misses, or a client left without one, is a failed test. <b>3 fails</b> and the build breaks.</p>
+    <button id="startBtn" autofocus>Start delivering</button>
+  </div>
+</div>
+
+<div class="screen" id="overScreen" hidden>
+  <div class="card" role="dialog" aria-live="polite">
+    <h1>Ho ho ho!</h1>
+    <p class="muted">Delivery test report</p>
+    <div class="big" id="finalScore">0</div>
+    <p><span class="pass" id="passed"></span> &middot; <span class="fail" id="failed"></span> &middot; <span id="bestLine"></span></p>
+    <ul id="clientList"></ul>
+    <p class="teal"><b>Merry Christmas from all of us at Qteal!</b></p>
+    <button id="againBtn">Play again</button>
+    <button id="copyBtn" class="secondary">Copy score</button>
+  </div>
+</div>
+
+<script>
+const LOGO_FILES = {
+  'Daikin': 'daikin.png',
+  'Belparts': 'belparts.svg',
+  'Redwire Space': 'redwire.png',
+  'Melexis': 'melexis.png',
+  'Classified Cycling': 'classified.png',
+  'Atlas Copco': 'atlascopco.svg',
+};
+const CLIENTS = Object.keys(LOGO_FILES);
+const LIVES = 3;
+const BEST_KEY = 'qteal-sleigh-best';
+const HOUSE_COLORS = ['#b5483f', '#3d6b8a', '#5f8a4a', '#8a5a3c', '#6d4c8a', '#2f7f78'];
+const GIFT_COLORS = ['#d63b3b', '#0e9f94', '#f4c430', '#3b6fd6'];
+
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+
+// Santa Jan's face. ponytail: drawn face is the fallback if images/jan.png is missing.
+const face = new Image();
+face.src = 'images/jan.png';
+const FACE_CROP = [60, 90, 260]; // square to show from jan.png: x, y, size (skips the Q badge)
+
+// ponytail: a house shows its client's name if the logo file is missing
+const logos = {};
+for (const c of CLIENTS) { logos[c] = new Image(); logos[c].src = `images/logos/${LOGO_FILES[c]}`; }
+const qtealLogo = new Image();
+qtealLogo.src = 'images/logos/qteal.png';
+const loaded = img => img.complete && img.naturalWidth > 0;
+
+// Draws img centred in the box, as large as fits with pad on every side.
+function drawFit(img, x, y, w, h, pad) {
+  const k = Math.min((w - 2 * pad) / img.naturalWidth, (h - 2 * pad) / img.naturalHeight);
+  const iw = img.naturalWidth * k, ih = img.naturalHeight * k;
+  ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+}
+
+let W, H, u, groundY;
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  u = Math.min(H / 600, W / 500);
+  groundY = H - 40 * u;
+}
+addEventListener('resize', resize);
+resize();
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const stars = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random() * 0.6, r: rand(0.5, 1.6), p: rand(0, 6) }));
+const flakes = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), r: rand(1, 3), v: rand(0.03, 0.09), p: rand(0, 6) }));
+
+let state = 'start', t = 0, hillX = 0;
+let score, lives, fails, speed, cooldown, houses, gifts, popups, bag, perClient;
+
+function reset() {
+  score = 0; lives = LIVES; fails = 0; speed = 170; cooldown = 0;
+  houses = []; gifts = []; popups = []; bag = [];
+  perClient = Object.fromEntries(CLIENTS.map(c => [c, 0]));
+}
+reset();
+
+// --- world -----------------------------------------------------------------
+const sleighX = () => W * 0.28;
+const sleighY = () => H * 0.2 + Math.sin(t * 3) * 4 * u;
+const OV = () => 8 * u; // roof overhang
+
+function spawnHouse(x) {
+  if (!bag.length) {
+    bag = [...CLIENTS].sort(() => Math.random() - 0.5);
+    if (bag.at(-1) === houses.at(-1)?.name) bag.reverse(); // no client twice in a row
+  }
+  const name = bag.pop();
+  ctx.font = `bold ${14 * u}px system-ui, sans-serif`;
+  const w = Math.max(130 * u, ctx.measureText(name).width + 40 * u);
+  const cw = 34 * u;
+  houses.push({
+    x, w, name, cw,
+    h: rand(90, 180) * u,
+    roofH: 48 * u,
+    cxOff: rand(0.12 * w, 0.88 * w - cw),
+    color: HOUSE_COLORS[Math.floor(Math.random() * HOUSE_COLORS.length)],
+    done: false, judged: false,
+  });
+}
+
+const bodyTop = h => groundY - h.h;
+function roofY(h, px) {
+  const half = h.w / 2 + OV();
+  const k = Math.max(0, 1 - Math.abs(px - (h.x + h.w / 2)) / half);
+  return bodyTop(h) - h.roofH * k;
+}
+const chimneyL = h => h.x + h.cxOff;
+const chimneyTop = h => Math.min(roofY(h, chimneyL(h)), roofY(h, chimneyL(h) + h.cw)) - 22 * u;
+
+function popup(text, x, y, color) { popups.push({ text, x, y, color, life: 1.2 }); }
+
+function drop() {
+  if (state !== 'play' || cooldown > 0) return;
+  cooldown = 0.35;
+  gifts.push({ x: sleighX(), y: sleighY() + 22 * u, vy: 0, s: 18 * u, a: 0, color: GIFT_COLORS[Math.floor(Math.random() * GIFT_COLORS.length)] });
+}
+
+function fail(text, x, y) {
+  fails++; lives--;
+  popup(text, x, y, '#ff6b6b');
+  if (lives <= 0) gameOver();
+}
+
+function update(dt) {
+  const v = speed * u * dt;
+  hillX += v * 0.3;
+  for (const h of houses) h.x -= v;
+  houses = houses.filter(h => h.x + h.w > -80 * u);
+  let last = houses[houses.length - 1];
+  while (!last || last.x + last.w < W + 200 * u) {
+    spawnHouse(last ? last.x + last.w + rand(70, 220) * u : W * 0.8);
+    last = houses[houses.length - 1];
+  }
+  for (const p of popups) { p.life -= dt; p.y -= 40 * u * dt; }
+  popups = popups.filter(p => p.life > 0);
+  if (state !== 'play') return;
+
+  cooldown -= dt;
+  for (const g of gifts) {
+    const prevB = g.y + g.s / 2;
+    g.vy += 1400 * u * dt;
+    g.y += g.vy * dt;
+    g.a += dt * 4;
+    const b = g.y + g.s / 2;
+    for (const h of houses) {
+      const L = chimneyL(h), R = L + h.cw, top = chimneyTop(h);
+      if (g.x >= L && g.x <= R && prevB <= top && b >= top) {
+        g.dead = true;
+        if (g.x < L + 3 * u || g.x > R - 3 * u) fail('FAIL ✗ hit the chimney', g.x, top);
+        else if (h.done) popup(`${h.name} already has one`, g.x, top, '#ffffff');
+        else {
+          h.done = true; score++; perClient[h.name]++;
+          speed = Math.min(speed + 6, 450);
+          popup(`PASS ✓ ${h.name}`, g.x, top, '#7CFC9A');
+        }
+        break;
+      }
+      if (g.x > h.x - OV() && g.x < h.x + h.w + OV() && b >= roofY(h, g.x)) {
+        g.dead = true; fail('FAIL ✗ on the roof', g.x, roofY(h, g.x)); break;
+      }
+    }
+    if (!g.dead && b >= groundY) { g.dead = true; fail('FAIL ✗ in the snow', g.x, groundY); }
+    if (state !== 'play') break;
+  }
+  gifts = gifts.filter(g => !g.dead);
+
+  // A client whose chimney has passed the sleigh can't get a present any more.
+  for (const h of houses) {
+    if (state === 'play' && !h.done && !h.judged && chimneyL(h) + h.cw < sleighX() - 10 * u) {
+      h.judged = true;
+      fail(`FAIL ✗ ${h.name} got nothing`, chimneyL(h), chimneyTop(h));
+    }
+  }
+}
+
+// --- drawing ---------------------------------------------------------------
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#071423'); g.addColorStop(0.7, '#123a52'); g.addColorStop(1, '#1d5a6e');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const s of stars) {
+    ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 2 + s.p);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.shadowColor = '#fff6c8'; ctx.shadowBlur = 40 * u;
+  ctx.fillStyle = '#fff6d8';
+  ctx.beginPath(); ctx.arc(W * 0.85, H * 0.14, 30 * u, 0, 7); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function drawHills() {
+  [[0.15, 70, '#2c5f73', 0.003], [0.3, 40, '#3f7c8c', 0.005]].forEach(([par, base, color, freq]) => {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W + 20; x += 20) {
+      const off = hillX * par / 0.3;
+      ctx.lineTo(x, groundY - base * u - Math.sin((x + off) * freq / u) * 30 * u);
+    }
+    ctx.lineTo(W, H); ctx.fill();
+  });
+}
+
+function drawHouse(h) {
+  const top = bodyTop(h), L = chimneyL(h), ct = chimneyTop(h);
+  // chimney first, so the roof covers its base
+  ctx.fillStyle = '#8b3a2b';
+  ctx.fillRect(L, ct, h.cw, top - ct);
+  ctx.fillStyle = '#f4f8fb';
+  ctx.fillRect(L - 3 * u, ct - 4 * u, h.cw + 6 * u, 7 * u);
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(L + 4 * u, ct - 2 * u, h.cw - 8 * u, 3 * u);
+  // body
+  ctx.fillStyle = h.color;
+  ctx.fillRect(h.x, top, h.w, h.h);
+  // roof with snow
+  ctx.fillStyle = '#4a2d2a';
+  ctx.beginPath();
+  ctx.moveTo(h.x - OV(), top); ctx.lineTo(h.x + h.w / 2, top - h.roofH); ctx.lineTo(h.x + h.w + OV(), top);
+  ctx.fill();
+  ctx.strokeStyle = '#f4f8fb'; ctx.lineWidth = 7 * u; ctx.lineCap = 'round';
+  ctx.stroke();
+  // windows (light up after delivery) and door
+  const lit = h.done ? '#ffd76a' : '#24384f';
+  if (h.done) { ctx.shadowColor = '#ffd76a'; ctx.shadowBlur = 18 * u; }
+  ctx.fillStyle = lit;
+  const wy = top + 54 * u, ws = 22 * u;
+  ctx.fillRect(h.x + h.w * 0.22 - ws / 2, wy, ws, ws);
+  ctx.fillRect(h.x + h.w * 0.78 - ws / 2, wy, ws, ws);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#3b2418';
+  ctx.fillRect(h.x + h.w / 2 - 12 * u, groundY - 36 * u, 24 * u, 36 * u);
+  // client sign: logo on a white board
+  const bx = h.x + 10 * u, by = top + 10 * u, bw = h.w - 20 * u, bh = 36 * u, pad = 5 * u;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6 * u); ctx.fill();
+  const logo = logos[h.name];
+  if (loaded(logo)) drawFit(logo, bx, by, bw, bh, pad);
+  else {
+    ctx.font = `bold ${14 * u}px system-ui, sans-serif`;
+    ctx.fillStyle = '#0b2530'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(h.name, h.x + h.w / 2, by + bh / 2);
+  }
+}
+
+function drawGift(g) {
+  ctx.save();
+  ctx.translate(g.x, g.y); ctx.rotate(Math.sin(g.a) * 0.3);
+  const s = g.s;
+  ctx.fillStyle = g.color; ctx.fillRect(-s / 2, -s / 2, s, s);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-s / 10, -s / 2, s / 5, s); ctx.fillRect(-s / 2, -s / 10, s, s / 5);
+  ctx.beginPath(); ctx.arc(-s / 5, -s / 2 - 2 * u, 4 * u, 0, 7); ctx.arc(s / 5, -s / 2 - 2 * u, 4 * u, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+function drawReindeer(x, y, red) {
+  const leg = Math.sin(t * 12 + x) * 6 * u;
+  ctx.strokeStyle = '#6b4226'; ctx.lineWidth = 3 * u; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - 12 * u, y + 6 * u); ctx.lineTo(x - 14 * u - leg, y + 20 * u);
+  ctx.moveTo(x + 12 * u, y + 6 * u); ctx.lineTo(x + 14 * u + leg, y + 20 * u);
+  ctx.stroke();
+  ctx.fillStyle = '#8a5a3c';
+  ctx.beginPath(); ctx.ellipse(x, y, 20 * u, 10 * u, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x + 14 * u, y - 4 * u); ctx.lineTo(x + 22 * u, y - 16 * u); ctx.lineTo(x + 18 * u, y); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + 26 * u, y - 18 * u, 9 * u, 6 * u, 0.3, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#d9c29a'; ctx.lineWidth = 2 * u;
+  ctx.beginPath();
+  ctx.moveTo(x + 22 * u, y - 22 * u); ctx.lineTo(x + 18 * u, y - 34 * u); ctx.lineTo(x + 12 * u, y - 38 * u);
+  ctx.moveTo(x + 19 * u, y - 31 * u); ctx.lineTo(x + 25 * u, y - 37 * u);
+  ctx.stroke();
+  if (red) { ctx.shadowColor = '#ff3030'; ctx.shadowBlur = 16 * u; }
+  ctx.fillStyle = red ? '#ff3030' : '#3b2418';
+  ctx.beginPath(); ctx.arc(x + 34 * u, y - 17 * u, 3.5 * u, 0, 7); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function drawSanta(x, y) {
+  // body in the red suit
+  ctx.fillStyle = '#c8102e';
+  ctx.beginPath(); ctx.roundRect(x - 20 * u, y - 34 * u, 40 * u, 40 * u, 12 * u); ctx.fill();
+  ctx.fillStyle = '#f4f8fb';
+  ctx.fillRect(x - 3 * u, y - 32 * u, 6 * u, 34 * u);
+  // arm holding the reins
+  ctx.strokeStyle = '#c8102e'; ctx.lineWidth = 9 * u; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x + 10 * u, y - 22 * u); ctx.lineTo(x + 28 * u, y - 12 * u); ctx.stroke();
+  ctx.fillStyle = '#1a1a1a';
+  ctx.beginPath(); ctx.arc(x + 30 * u, y - 11 * u, 5 * u, 0, 7); ctx.fill();
+  // head
+  const hx = x, hy = y - 54 * u, r = 21 * u;
+  if (loaded(face)) {
+    // jan.png has a transparent background; the ellipse trims his shoulders
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(hx, hy, r * 0.85, r * 1.05, 0, 0, 7); ctx.clip();
+    const [fx, fy, fs] = FACE_CROP;
+    ctx.drawImage(face, fx, fy, fs, fs, hx - r, hy - r, 2 * r, 2 * r);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#f2c9a0';
+    ctx.beginPath(); ctx.arc(hx, hy, r, 0, 7); ctx.fill();
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath(); ctx.arc(hx - 5 * u, hy - 3 * u, 2 * u, 0, 7); ctx.arc(hx + 6 * u, hy - 3 * u, 2 * u, 0, 7); ctx.fill();
+    ctx.fillStyle = '#f4f8fb';
+    ctx.beginPath(); ctx.ellipse(hx, hy + 11 * u, 15 * u, 11 * u, 0, 0, 7); ctx.fill();
+  }
+  // fur collar
+  ctx.fillStyle = '#f4f8fb';
+  ctx.beginPath(); ctx.ellipse(x, y - 34 * u, 20 * u, 6 * u, 0, 0, 7); ctx.fill();
+  // Santa hat: dome over the head, tail flopping back to the pompom
+  const tipX = hx - r * 1.55, tipY = hy - r * 0.95;
+  ctx.fillStyle = '#c8102e';
+  ctx.beginPath();
+  ctx.moveTo(hx - r * 0.95, hy - r * 0.5);
+  ctx.quadraticCurveTo(hx - r * 0.95, hy - r * 1.15, hx - r * 0.55, hy - r * 1.35);
+  ctx.quadraticCurveTo(hx - r * 1.15, hy - r * 1.3, tipX, tipY);
+  ctx.quadraticCurveTo(hx - r * 1.1, hy - r * 2.05, hx - r * 0.05, hy - r * 2.0);
+  ctx.quadraticCurveTo(hx + r * 0.95, hy - r * 1.9, hx + r * 0.95, hy - r * 0.5);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f4f8fb';
+  ctx.beginPath(); ctx.roundRect(hx - r * 1.1, hy - r * 0.8, r * 2.2, r * 0.5, r * 0.25); ctx.fill();
+  ctx.beginPath(); ctx.arc(tipX, tipY, r * 0.28, 0, 7); ctx.fill();
+}
+
+function drawSleigh() {
+  const x = sleighX(), y = sleighY();
+  // reins
+  ctx.strokeStyle = '#d9c29a'; ctx.lineWidth = 1.5 * u;
+  ctx.beginPath(); ctx.moveTo(x + 15 * u, y - 11 * u); ctx.lineTo(x + 115 * u, y - 4 * u); ctx.lineTo(x + 175 * u, y - 4 * u); ctx.stroke();
+  drawReindeer(x + 105 * u, y + 2 * u, false);
+  drawReindeer(x + 165 * u, y + 2 * u, true);
+  drawSanta(x - 12 * u, y);
+  // sleigh body
+  ctx.fillStyle = '#0e9f94';
+  ctx.beginPath();
+  ctx.moveTo(x - 52 * u, y - 14 * u);
+  ctx.lineTo(x - 46 * u, y + 18 * u);
+  ctx.lineTo(x + 36 * u, y + 18 * u);
+  ctx.quadraticCurveTo(x + 58 * u, y + 12 * u, x + 52 * u, y - 12 * u);
+  ctx.quadraticCurveTo(x + 40 * u, y - 2 * u, x + 20 * u, y - 4 * u);
+  ctx.lineTo(x - 30 * u, y - 4 * u);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#f4c430'; ctx.lineWidth = 2.5 * u; ctx.stroke();
+  // Qteal logo on a white plaque
+  const px = x - 26 * u, py = y - 2 * u, pw = 44 * u, ph = 18 * u;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 4 * u); ctx.fill();
+  if (loaded(qtealLogo)) drawFit(qtealLogo, px, py, pw, ph, 2 * u);
+  else {
+    ctx.fillStyle = '#0e9f94'; ctx.font = `bold ${13 * u}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Qteal', px + pw / 2, py + ph / 2);
+  }
+  // runner
+  ctx.strokeStyle = '#f4c430'; ctx.lineWidth = 3 * u;
+  ctx.beginPath();
+  ctx.moveTo(x - 50 * u, y + 28 * u); ctx.lineTo(x + 46 * u, y + 28 * u);
+  ctx.quadraticCurveTo(x + 64 * u, y + 28 * u, x + 60 * u, y + 14 * u);
+  ctx.moveTo(x - 30 * u, y + 18 * u); ctx.lineTo(x - 30 * u, y + 28 * u);
+  ctx.moveTo(x + 24 * u, y + 18 * u); ctx.lineTo(x + 24 * u, y + 28 * u);
+  ctx.stroke();
+}
+
+function drawSnow(dt) {
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  for (const f of flakes) {
+    f.y += f.v * dt; if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    ctx.beginPath(); ctx.arc(f.x * W + Math.sin(t + f.p) * 12 * u, f.y * H, f.r * u, 0, 7); ctx.fill();
+  }
+}
+
+function drawHud() {
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = `bold ${20 * u}px system-ui, sans-serif`;
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`Gifts ${score}`, 16 * u, 14 * u);
+  ctx.fillStyle = '#ff6b6b';
+  ctx.fillText('♥'.repeat(Math.max(lives, 0)) + '♡'.repeat(LIVES - Math.max(lives, 0)), 16 * u, 40 * u);
+  ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,.7)';
+  ctx.font = `${14 * u}px system-ui, sans-serif`;
+  ctx.fillText(`Best ${best()}`, W - 16 * u, 16 * u);
+}
+
+function draw(dt) {
+  drawSky();
+  drawHills();
+  houses.forEach(drawHouse);
+  ctx.fillStyle = '#eef4f8'; ctx.fillRect(0, groundY, W, H - groundY);
+  gifts.forEach(drawGift);
+  drawSleigh();
+  drawSnow(dt);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `bold ${15 * u}px system-ui, sans-serif`;
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    const half = ctx.measureText(p.text).width / 2 + 8;
+    const x = Math.min(Math.max(p.x, half), W - half); // keep text on screen
+    ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillText(p.text, x + 1, p.y + 1);
+    ctx.fillStyle = p.color; ctx.fillText(p.text, x, p.y);
+  }
+  ctx.globalAlpha = 1;
+  if (state !== 'start') drawHud();
+}
+
+// --- flow ------------------------------------------------------------------
+const best = () => Number(localStorage.getItem(BEST_KEY)) || 0;
+
+function start() {
+  reset();
+  state = 'play';
+  $('startScreen').hidden = true; $('overScreen').hidden = true;
+  document.activeElement?.blur();
+}
+
+function gameOver() {
+  state = 'over';
+  gifts = [];
+  const isBest = score > best();
+  if (isBest) localStorage.setItem(BEST_KEY, score);
+  $('finalScore').textContent = score;
+  $('passed').textContent = `${score} passed`;
+  $('failed').textContent = `${fails} failed`;
+  $('bestLine').textContent = isBest && score > 0 ? 'New best!' : `Best ${best()}`;
+  $('clientList').innerHTML = CLIENTS
+    .map(c => `<li><span>${c}</span><span class="${perClient[c] ? 'pass' : 'fail'}">${perClient[c] ? '✓' : '✗'} ${perClient[c]}</span></li>`)
+    .join('');
+  $('copyBtn').textContent = 'Copy score';
+  setTimeout(() => { $('overScreen').hidden = false; $('againBtn').focus(); }, 700);
+}
+
+function reportText() {
+  return `🎅 Qteal Sleigh Run: I delivered ${score} presents (best ${best()})\n`
+    + CLIENTS.map(c => `${perClient[c] ? '✓' : '✗'} ${c}: ${perClient[c]}`).join('\n')
+    + `\nBeat me: ${location.href}`;
+}
+
+$('startBtn').onclick = start;
+$('againBtn').onclick = start;
+$('copyBtn').onclick = () => navigator.clipboard.writeText(reportText())
+  .then(() => $('copyBtn').textContent = 'Copied!', () => $('copyBtn').textContent = 'Copy failed');
+
+cv.addEventListener('pointerdown', drop);
+addEventListener('keydown', e => {
+  if (state === 'play' && [' ', 'Enter', 'ArrowDown'].includes(e.key)) { e.preventDefault(); drop(); }
+});
+
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now; t += dt;
+  update(dt);
+  draw(dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
